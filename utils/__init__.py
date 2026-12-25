@@ -9,7 +9,7 @@ from .image_utils import generate_image
 from .asset_utils import find_textures, import_custom_model, check_directories, get_models_and_classes
 from .object_utils import find_valid_position, apply_transformations
 from .logger_utils import create_logger, add_run_separator, logger
-from .camera_utils import create_camera, bpy_coords_to_pixel_coords
+from .camera_utils import create_camera, get_view_slopes, project_vertices
 from .scene_utils import clear_scene, setup_scene, create_textured_plane
 from .bbox_utils import calculate_bounding_boxes, save_yolo_format, visualize_bounding_boxes
 from .dataset_utils import split_images, create_dataset_paths, copy_dataset_contents, create_yolo_yaml, build_dataset
@@ -29,7 +29,8 @@ __all__ = [
     'create_textured_plane',
     'find_valid_position',
     'apply_transformations',
-    'bpy_coords_to_pixel_coords',
+    'get_view_slopes',
+    'project_vertices',
     'calculate_bounding_boxes',
     'save_yolo_format',
     'visualize_bounding_boxes',

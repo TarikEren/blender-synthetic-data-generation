@@ -28,39 +28,47 @@ def create_camera():
     
     return camera
 
-def bpy_coords_to_pixel_coords(scene, camera, coord):
-    """Convert 3D world coordinates to 2D pixel coordinates using the camera projection.
+def get_view_slopes(scene, camera):
+    """Get half of the visible width and height per unit of distance from the camera.
+    
+    Blender supplies the frame, so the image shape and the sensor settings are included.
+    The resolution percentage doesn't affect it.
     
     Args:
         scene: The Blender scene
         camera: The camera object
-        coord: 3D coordinate to project
         
     Returns:
-        Tuple of (x, y) pixel coordinates
+        Tuple of (slope_x, slope_y)
     """
-    render = scene.render
-    res_x = render.resolution_x
-    res_y = render.resolution_y
+    corners = camera.data.view_frame(scene=scene)
+    slope_x = max(corner.x / -corner.z for corner in corners)
+    slope_y = max(corner.y / -corner.z for corner in corners)
     
-    # Convert world coordinates to camera view coordinates
-    co_local = camera.matrix_world.inverted() @ coord
+    return (slope_x, slope_y)
+
+def project_vertices(scene, camera, vertices):
+    """Project world space vertices onto the image.
     
-    # Convert camera coordinates to normalized device coordinates
-    if co_local.z == 0:
-        # Avoid division by zero
-        co_local.z = 0.0001
+    Args:
+        scene: The Blender scene
+        camera: The camera object
+        vertices: List of world space coordinates
         
-    co_2d = (co_local.x / -co_local.z, co_local.y / -co_local.z)
+    Returns:
+        List of (x, y) tuples. (0, 0) is the bottom left and (1, 1) the top right corner of the image.
+    """
+    slope_x, slope_y = get_view_slopes(scene, camera)
+    world_to_camera = camera.matrix_world.inverted()
     
-    # Convert normalized device coordinates to pixel coordinates
-    render_scale = render.resolution_percentage / 100
+    points = []
+    for vertex in vertices:
+        co_local = world_to_camera @ vertex
+        
+        # The camera looks along its negative z axis. Avoid division by zero
+        distance = -co_local.z or 0.0001
+        
+        points.append((co_local.x / distance / slope_x / 2 + 0.5,
+                       co_local.y / distance / slope_y / 2 + 0.5))
     
-    # Account for camera sensor size and lens
-    camera_data = camera.data
-    sensor_width = camera_data.sensor_width
-    sensor_height = sensor_width * res_y / res_x
-    pixel_x = res_x * render_scale * (co_2d[0] * camera_data.lens / sensor_width + 0.5)
-    pixel_y = res_y * render_scale * (co_2d[1] * camera_data.lens / sensor_height + 0.5)
-    
-    return (pixel_x, pixel_y) 
+    return points

@@ -13,6 +13,7 @@ import bpy
 # Configuration
 from config import config
 from .logger_utils import logger
+from .camera_utils import get_view_slopes
 
 def is_colliding(footprint, existing_objects):
     """Check if a footprint would collide with existing objects.
@@ -38,8 +39,7 @@ def is_colliding(footprint, existing_objects):
 def get_position_bounds(vertices):
     """Get the positions at which every vertex of an object is inside the camera frame.
 
-    Assumes the camera is above the origin, looking straight down, and that the
-    resolution is wider than it is tall.
+    Assumes the camera is above the origin, looking straight down.
 
     Args:
         vertices: World space vertices of the object when its origin is at (0, 0)
@@ -52,10 +52,7 @@ def get_position_bounds(vertices):
     camera = scene.camera
     camera_height = camera.location.z
 
-    # Half of the visible width and height per unit of distance from the camera
-    slope_x = camera.data.sensor_width / (2 * camera.data.lens)
-    slope_y = slope_x * scene.render.resolution_y / scene.render.resolution_x
-
+    slope_x, slope_y = get_view_slopes(scene, camera)
     gap = config["object"]["placement_gap"]
 
     # Higher vertices are closer to the camera, so they have less room
