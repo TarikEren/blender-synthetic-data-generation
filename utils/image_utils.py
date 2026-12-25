@@ -112,8 +112,8 @@ def generate_image(index: int,
                 obj["class_name"] = model_class_name
 
                 # Apply transformations
-                apply_transformations(obj, imported_objects)
-                imported_objects.append(obj)
+                if apply_transformations(obj, imported_objects) is not None:
+                    imported_objects.append(obj)
 
         # Get fresh list of objects for bounding box calculation
         current_objects = [obj for obj in bpy.data.objects if obj.type == 'MESH']

@@ -23,8 +23,8 @@ import bpy
 
 # Local Imports
 from utils.logger_utils import create_logger, logger, add_run_separator
-from utils.asset_utils import get_models_and_classes, find_textures, check_directories
-from utils.dataset_utils import split_images, create_dataset_paths, copy_dataset_contents, create_yolo_yaml
+from utils.asset_utils import get_models_and_classes, get_classes, find_textures, check_directories
+from utils.dataset_utils import build_dataset
 from utils.image_utils import generate_image
 
 from config import config
@@ -45,18 +45,6 @@ logger = create_logger()
 
 # Add initial separator for this run
 logger.info(add_run_separator())
-
-def get_unique_classes(models: list) -> list[str]:
-    """
-    Extract unique class names from the models list.
-    
-    Args:
-        models (list): List of model tuples (class_index, class_name, model_path)
-        
-    Returns:
-        list[str]: List of unique class names
-    """
-    return sorted(list(set(model[1] for model in models)))
 
 def parse_starting_index(starting_filename: str) -> int:
     """
@@ -176,10 +164,10 @@ def main(num_images: int, visualise: bool, starting_filename: str = None, split:
         except Exception as e:
             raise AssetError(f"Failed to load models: {str(e)}")
 
-        unique_classes = get_unique_classes(all_models)
+        classes = get_classes()
         logger.info(f"{'='*40} Classes {'='*40}")
-        for class_name in unique_classes:
-            logger.info(f"Class: {class_name}")
+        for class_idx, class_name in enumerate(classes):
+            logger.info(f"Class {class_idx}: {class_name}")
             
         logger.info(f"{'='*40} Models {'='*40}")
         for model in all_models:
@@ -232,19 +220,12 @@ def main(num_images: int, visualise: bool, starting_filename: str = None, split:
                 logger.info(f"Test Ratio: {config['dataset']['test_ratio']}")
                 logger.info(f"Val Ratio: {config['dataset']['val_ratio']}")
                 
-                splits = split_images(train_ratio=config["dataset"]["train_ratio"],
-                            test_ratio=config["dataset"]["test_ratio"],
-                            val_ratio=config["dataset"]["val_ratio"],
-                            images_path=Path(images_dir),
-                            labels_path=Path(labels_dir))
-                            
-                create_dataset_paths()
-                copy_dataset_contents(dataset_path=Path("dataset"),
-                                    splits=splits,
-                                    labels_path=Path(labels_dir))
-                
-                create_yolo_yaml(classes=unique_classes,
-                                dataset_path=Path("dataset"))
+                splits = build_dataset(train_ratio=config["dataset"]["train_ratio"],
+                                       test_ratio=config["dataset"]["test_ratio"],
+                                       val_ratio=config["dataset"]["val_ratio"],
+                                       images_path=Path(images_dir),
+                                       labels_path=Path(labels_dir),
+                                       classes=classes)
                 logger.info(f"Dataset split completed. Train: {len(splits['train'])}, Test: {len(splits['test'])}, Val: {len(splits['val'])}")
             except Exception as e:
                 raise DatasetError(f"Failed to split dataset: {str(e)}")

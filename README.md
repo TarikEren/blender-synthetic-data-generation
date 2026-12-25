@@ -47,19 +47,16 @@ The project has been organized into separate files for better maintainability:
 ```
     models/
         class1/
-            model_name.obj
+            model_name/
+                model_name.obj
         class2/
-            model_name.obj
+            model_name/
+                model_name.obj
             ...
 ```
    - The models should have their up axis set as Z and front axis X.
-   - The program currently supports classes:
-      - tank
-      - aircraft
-      - helicopter
-      - armored_vehicle
-
-      other vehicle models might result in unknown behaivour.
+   - Each folder directly under `models/` is a class; any names can be used.
+- **classes.txt**: Generated class list, one name per line. The line position is the class ID (starting at 0). New class folders are appended to the end and existing entries are never reordered or removed. Keep this file together with your labels.
 
 - **/textures**: Directory containing .blend textures
 - **/images**: Directory containing the output images
@@ -103,6 +100,8 @@ blender --background --python main.py -- --num-images 20
 - `--starting-filename` : Starting filename of the images and labels. In the format of `image_xxxx`. The program increments the index count by one after each image. Useful if you want to append new images to your already existing dataset. (default: None)
 - `--split`             : Whether a train, test, validation split should be created from the images (default: False)
    - The ratio of the splits can be found at `config.py`. Default values are `0.8, 0.1, 0.1` for `train, test and val` respectively
+   - The result is written to `./dataset`, with a `data.yaml` for YOLO. The previous `./dataset` is replaced, unless it contains files that the generator didn't create.
+   - At least 10 images are needed with the default ratios, as YOLO requires a `val` split.
 
 ### Output
 
@@ -120,7 +119,7 @@ The bounding box format used is:
 ```
 
 Where:
-- `class_id` is an integer (0-4) representing the object type:
+- `class_id` is an integer representing the object type, see `classes.txt`
 - All other values are normalized to [0,1]
 - (0,0) is the top-left corner of the image
 

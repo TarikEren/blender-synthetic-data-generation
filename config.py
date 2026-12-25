@@ -125,7 +125,8 @@ object_config = {
     "random_y_range": (-10, 10),            # Random range for y position of the object
     "random_z_range": (0, 3),               # Random range for z position of the object
     "default_colour": (0.8, 0.8, 0.8, 1),   # Default colour for the ground plane
-    "scale_variation_range": (1, 1.15)      # The range of the scale variation of the object
+    "scale_variation_range": (0.5, 1.5),    # Random multiplier on the object size (largest dimension is max_scale * this)
+    "placement_gap": 0.5                    # Minimum gap between object footprints and to the frame edge
 }
 
 # Paths config
@@ -140,7 +141,8 @@ paths_config = {
 dataset_config = {
     "train_ratio": 0.8,
     "test_ratio": 0.1,
-    "val_ratio": 0.1
+    "val_ratio": 0.1,
+    "class_file": "./classes.txt"           # Ordered class list, line position = class ID
 }
 
 # Merge the config dictionaries into a single config dictionary

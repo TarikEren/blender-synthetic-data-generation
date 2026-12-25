@@ -145,6 +145,8 @@ def visualize_bounding_boxes(image_path: str,
         [255, 0, 255]   # Magenta for class 4
     ]
     
+    classes = get_classes()
+
     # Draw bounding boxes on the image
     for line in lines:
         parts = line.strip().split()
@@ -175,7 +177,7 @@ def visualize_bounding_boxes(image_path: str,
                 cv2.rectangle(img, (x1, y1), (x2, y2), color, 2)
                 
                 # Draw class label
-                class_name = get_classes()[class_idx]
+                class_name = classes[class_idx]
                 cv2.putText(img, class_name, (x1, y1 - 10), 
                            cv2.FONT_HERSHEY_SIMPLEX, 0.9, color, 2)
                 

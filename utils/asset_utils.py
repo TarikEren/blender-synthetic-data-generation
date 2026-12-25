@@ -10,6 +10,7 @@ import bpy
 # Local Imports
 from .logger_utils import logger
 from .scene_utils import clear_scene
+from .exceptions import AssetError
 
 # Configuration
 from config import config
@@ -167,7 +168,7 @@ def get_models_and_classes():
 
     # Get all model files
     model_files = []
-    for root, dirs, files in os.walk("./models"):
+    for root, dirs, files in os.walk(config["paths"]["models"]):
         for file in files:
             if any(file.lower().endswith(ext) for ext in model_extensions):
                 # Get the model path
@@ -184,21 +185,50 @@ def get_models_and_classes():
                 model_files.append((class_idx, class_name, model_path))
     return model_files
 
-def get_classes():
+def get_classes() -> list[str]:
     """
-    Gets the classes from the models folder which is structured as follows:
+    Get the ordered class list. The position of a name in the list is its class ID.
+
+    The list is stored in config["dataset"]["class_file"], one name per line.
+    Class folders under the models folder which are not listed yet are appended
+    to the end in sorted order. Listed classes are never reordered or removed.
+
+    The models folder is structured as follows:
     ```
     models/
         class1/
-            model_name.obj
+            model_name/
+                model_name.obj
         class2/
-            model_name.obj
             ...
     ```
-    The function will return a list of the class names.
+
+    Raises:
+        AssetError: If the class file lists a name more than once.
     """
-    models_path = "./models" # Hardcoded path
+    class_file = Path(config["dataset"]["class_file"])
+    file_exists = class_file.exists()
+
     classes = []
-    for path in Path(models_path).glob('*/'):
-        classes.append(path.name)    
+    if file_exists:
+        lines = class_file.read_text(encoding="utf-8-sig").splitlines()
+        classes = [line.strip() for line in lines if line.strip()]
+
+    duplicates = sorted({name for name in classes if classes.count(name) > 1})
+    if duplicates:
+        raise AssetError(f"Duplicate class names in {class_file}: {', '.join(duplicates)}")
+
+    models_path = Path(config["paths"]["models"])
+    new_classes = sorted(path.name for path in models_path.glob('*')
+                         if path.is_dir() and path.name not in classes)
+
+    if new_classes:
+        if not file_exists and any(Path(config["paths"]["labels"]).glob("*.txt")):
+            logger.warning(f"{class_file} does not exist but the labels folder already has label files. "
+                           "THOSE LABELS MAY USE DIFFERENT CLASS IDS. Check them before mixing them with new ones.")
+
+        classes.extend(new_classes)
+        class_file.write_text("".join(f"{name}\n" for name in classes), encoding="utf-8")
+        logger.info(f"Added classes to {class_file}: {', '.join(new_classes)}")
+
     return classes
