@@ -195,6 +195,35 @@ class GenerationTest(unittest.TestCase):
         program.main(1, False, starting_filename="image_000003")
         self.assertEqual(self.names("images"), ["image_000003", "image_000005"])
 
+    def test_missing_texture_is_reported_once(self):
+        folder = self.root / "models" / "long" / "model"
+        model = folder / "model.obj"
+        lines = model.read_text().splitlines()
+        lines.insert(0, "mtllib model.mtl")
+        lines.insert(lines.index("f 1 2 4 3"), "usemtl paint")
+        model.write_text("\n".join(lines) + "\n")
+        (folder / "model.mtl").write_text("newmtl paint\nKd 1 1 1\nmap_Kd skin.png\n")
+        models = [(0, "long", str(model))]
+
+        def warnings():
+            image_utils.checked_models.clear()
+            with mock.patch.object(image_utils.logger, "warning") as warning:
+                for index in range(3):
+                    image_utils.generate_image(index, [], models, False, seed=1)
+            return [call.args[0] for call in warning.call_args_list if "Missing textures" in call.args[0]]
+
+        messages = warnings()
+        self.assertEqual(len(messages), 1)
+        self.assertIn(str(model), messages[0])
+        self.assertIn("skin.png", messages[0])
+
+        image = bpy.data.images.new("skin", 4, 4)
+        image.filepath_raw = str(folder / "skin.png")
+        image.file_format = 'PNG'
+        image.save()
+        bpy.data.images.remove(image)
+        self.assertEqual(warnings(), [])
+
     def test_d1_light_is_even(self):
         # Without a texture or objects, only the light can make a difference
         config["scene"]["cycles"]["sample_count"] = 64

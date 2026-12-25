@@ -22,6 +22,38 @@ from .bbox_utils import calculate_bounding_boxes, save_yolo_format, visualize_bo
 # Configuration
 from config import config
 
+# Models which were already checked for missing textures, so that each one is reported once
+checked_models = set()
+
+def warn_about_missing_textures(obj, model_path: str) -> None:
+    """
+    Log a warning if a texture file of an imported model doesn't exist. Blender renders such parts in magenta.
+
+    Args:
+        obj: The imported object
+        model_path (str): The path of its model
+    """
+    if model_path in checked_models:
+        return
+    checked_models.add(model_path)
+
+    missing = set()
+    for slot in obj.material_slots:
+        if slot.material is None or slot.material.node_tree is None:
+            continue
+        for node in slot.material.node_tree.nodes:
+            image = getattr(node, "image", None)
+            if image is None or image.source != 'FILE' or image.packed_file:
+                continue
+            path = os.path.normpath(bpy.path.abspath(image.filepath))
+            if not os.path.isfile(path):
+                missing.add(path)
+
+    if missing:
+        logger.warning(f"Missing textures, parts of this model will be magenta: {model_path}\n\t"
+                       + "\n\t".join(sorted(missing))
+                       + "\n\tRestore the files or correct their paths in the model's .mtl file")
+
 def render_image(output_path: str) -> None:
     """
     Render the current scene to a file.
@@ -130,6 +162,8 @@ def generate_image(index: int,
                 object_to_merge = bpy.context.selected_objects
 
             obj = object_to_merge[0]
+
+            warn_about_missing_textures(obj, model_path)
 
             # Set the class index
             obj["class_idx"] = model_class_idx

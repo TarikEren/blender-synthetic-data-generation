@@ -139,5 +139,6 @@ blender --background --python-expr "import unittest; unittest.main(module=None, 
 ```
 
 ## Known Issues
+- Magenta parts on a model mean that a texture file is missing. The log names the model and the file. Restore the file, or correct its path in the model's `.mtl` file.
 - The rendered models can have a acute or obtuse rotation. In that case, check your model's axes. Try rotating the model so that it stands upright (Forward axis x, up axis z) and exporting it using Blender.
 - In case of `Error in main 'model_name' is not in list`, make sure that the files of the model `model_name` conforms to the directory requirements listed at the top under [Project Structure](#project-structure).
