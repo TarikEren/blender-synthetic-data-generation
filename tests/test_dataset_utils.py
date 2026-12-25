@@ -16,10 +16,11 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# Load dataset_utils without running utils/__init__.py, which imports bpy
-package = types.ModuleType("utils")
-package.__path__ = [str(ROOT / "utils")]
-stubs = {"utils": package}
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+# Stub tqdm only if it is missing, and only while importing
+stubs = {}
 try:
     import tqdm
 except ImportError:

@@ -7,6 +7,7 @@ Run from the project root with: python -m unittest discover tests
 import logging
 import os
 import random
+import shutil
 import tempfile
 import types
 import unittest
@@ -34,6 +35,21 @@ with tempfile.TemporaryDirectory() as log_dir:
                 logging.root.removeHandler(handler)
                 if isinstance(handler, logging.FileHandler):
                     handler.close()
+
+
+def file_content(path):
+    """The content of a file, without the metadata of PNG images. That includes the current time."""
+    data = path.read_bytes()
+    if path.suffix != ".png":
+        return data
+    pixels = b""
+    position = 8     # After the signature
+    while position < len(data):
+        size = int.from_bytes(data[position:position + 4], "big")
+        if data[position + 4:position + 8] == b"IDAT":
+            pixels += data[position + 8:position + 8 + size]
+        position += size + 12     # Size, type and checksum
+    return pixels
 
 
 class GenerationTest(unittest.TestCase):
@@ -178,6 +194,74 @@ class GenerationTest(unittest.TestCase):
 
         program.main(1, False, starting_filename="image_000003")
         self.assertEqual(self.names("images"), ["image_000003", "image_000005"])
+
+    def test_d1_light_is_even(self):
+        # Without a texture or objects, only the light can make a difference
+        config["scene"]["cycles"]["sample_count"] = 64
+        for style in config["light"]["styles"]:
+            for brightness in (0.6, 1.1):
+                light = {"styles": {style: config["light"]["styles"][style]},
+                         "brightness_range": (brightness, brightness)}
+                with self.subTest(style=style, brightness=brightness), mock.patch.dict(config["light"], light):
+                    random.seed(test_placement.SEED)
+                    scene_utils.clear_scene()
+                    scene = scene_utils.setup_scene()
+                    image_utils.create_camera()
+                    image_utils.setup_lighting(scene)
+                    scene_utils.create_textured_plane()
+                    path = self.root / "light.png"
+                    image_utils.render_image(str(path))
+                    image = bpy.data.images.load(str(path))
+                    values = list(image.pixels)[::4]     # Red, the light is grey
+                    bpy.data.images.remove(image)
+
+                    # The ground reflects 80%. Convert the linear value to sRGB, as in the image
+                    expected = 1.055 * (0.8 * brightness) ** (1 / 2.4) - 0.055
+                    self.assertAlmostEqual(sum(values) / len(values), expected, delta=0.03)
+                    self.assertLess(max(values), 1)
+                    rows = [values[i:i + 64] for i in range(0, len(values), 64)]
+                    centre = [v for row in rows[12:24] for v in row[22:42]]
+                    corners = [v for row in rows[:8] + rows[-8:] for v in row[:12] + row[-12:]]
+                    self.assertAlmostEqual(sum(centre) / len(centre), sum(corners) / len(corners), delta=0.02)
+
+    def test_d2_directories_are_created(self):
+        shutil.rmtree(self.root / "images")
+        shutil.rmtree(self.root / "models")
+        with self.assertRaisesRegex(AssetError, "No models found in ./models"):
+            program.main(1, False)
+        for path in config["paths"].values():
+            self.assertTrue(Path(path).is_dir(), path)
+
+    def run_with_seed(self, name, count, seed):
+        """Generate images in new folders and return the content of all files."""
+        folders = {key: str(self.root / name / key) for key in ("images", "labels")}
+        with mock.patch.dict(config["paths"], folders):
+            try:
+                program.main(count, False, seed=seed)
+            except RenderingError:
+                pass     # Expected if the test makes a render fail
+        return {f"{key}/{path.name}": file_content(path)
+                for key, folder in folders.items() for path in Path(folder).iterdir()}
+
+    def test_d4_same_seed_gives_same_images(self):
+        self.add_texture()
+        first = self.run_with_seed("first", 3, 7)
+        self.assertEqual(len(first), 6)
+        self.assertEqual(self.run_with_seed("second", 3, 7), first)
+
+        other = self.run_with_seed("other", 3, 8)
+        random_seeds = [self.run_with_seed(name, 3, None) for name in ("random_1", "random_2")]
+        for files in (other, *random_seeds):
+            self.assertNotEqual(files["labels/image_000000.txt"], first["labels/image_000000.txt"])
+        self.assertNotEqual(*random_seeds)
+        self.assertEqual(len({first[f"labels/image_{i:06d}.txt"] for i in range(3)}), 3)
+
+    def test_d5_failure_does_not_change_other_images(self):
+        first = self.run_with_seed("first", 3, 7)
+        self.fail_renders(1)
+        second = self.run_with_seed("second", 3, 7)
+        self.assertEqual(len(second), 4)
+        self.assertEqual(second, {name: content for name, content in first.items() if "000001" not in name})
 
     def test_c8_ratios(self):
         for ratios, valid in (((0.7, 0.2, 0.1), True), ((0.6, 0.3, 0.1), True),

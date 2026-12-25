@@ -11,7 +11,7 @@ from config import config
 
 def create_camera():
     """Create a camera positioned above the scene looking down."""
-    bpy.ops.object.camera_add(location=(0, 0, config["camera"]["position"]["z"]))
+    bpy.ops.object.camera_add(location=(0, 0, config["camera"]["height"]))
     camera = bpy.context.active_object
     
     # Point camera straight down (negative Z-axis)

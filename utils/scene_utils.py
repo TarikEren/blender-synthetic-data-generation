@@ -99,12 +99,11 @@ def setup_scene():
     logger.debug(f"Samples: {scene.cycles.samples}")
     logger.debug(f"Denoising: {scene.cycles.use_denoising}")
     
-    # Adjust world settings (simple white background)
-    world = bpy.data.worlds['World']
+    # Set up the background, setup_lighting sets its strength
+    world = scene.world or bpy.data.worlds.new("World")
+    scene.world = world
     world.use_nodes = True
-    bg_node = world.node_tree.nodes['Background']
-    bg_node.inputs[0].default_value = config["scene"]["default_background"]
-    bg_node.inputs[1].default_value = config["scene"]["default_background_strength"]
+    world.node_tree.nodes['Background'].inputs[0].default_value = config["scene"]["background_colour"]
     
     return scene
 
@@ -138,7 +137,7 @@ def load_ground_material(texture_path=None):
     
     material_output = nodes.new('ShaderNodeOutputMaterial')
     principled_bsdf = nodes.new('ShaderNodeBsdfPrincipled')
-    principled_bsdf.inputs[0].default_value = config["object"]["default_colour"]
+    principled_bsdf.inputs[0].default_value = config["scene"]["ground"]["default_colour"]
     material.node_tree.links.new(principled_bsdf.outputs['BSDF'], material_output.inputs['Surface'])
     
     return material
@@ -150,7 +149,7 @@ def create_textured_plane(texture_path=None):
         texture_path: Path to the texture file (.blend)
     """
     planes = []
-    plane_size = config["scene"]["grid"]["size"] # Size of each individual plane
+    plane_size = config["scene"]["ground"]["plane_size"] # Size of each individual plane
     spacing = plane_size  # Planes will touch perfectly
     
     # Load the material once and share it between the planes

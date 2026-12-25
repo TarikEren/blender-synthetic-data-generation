@@ -10,6 +10,7 @@ import re
 import os
 import sys
 import math
+import random
 import argparse
 from pathlib import Path
 from contextlib import contextmanager
@@ -19,11 +20,26 @@ script_dir = os.path.dirname(os.path.abspath(__file__))
 if script_dir not in sys.path:
     sys.path.append(script_dir)
 
+from utils.logger_utils import create_logger, logger, add_run_separator
+from utils.package_utils import ensure_packages
+
+# Initialize logger
+logger = create_logger()
+
+# Add initial separator for this run
+logger.info(add_run_separator())
+
+# The imports below need these packages. Only a real run may install them, not an import of this file
+if __name__ == "__main__":
+    package_error = ensure_packages(requirements_file=os.path.join(script_dir, "packages.txt"))
+    if package_error:
+        logger.error(package_error)
+        sys.exit(1)
+
 # Third Party Imports
 import bpy
 
 # Local Imports
-from utils.logger_utils import create_logger, logger, add_run_separator
 from utils.asset_utils import get_models_and_classes, get_classes, find_textures, check_directories
 from utils.dataset_utils import build_dataset
 from utils.image_utils import generate_image
@@ -41,12 +57,6 @@ from utils.exceptions import (
 
 # The first version with the OBJ importer that the program uses
 MIN_BLENDER_VERSION = (3, 3, 0)
-
-# Initialize logger
-logger = create_logger()
-
-# Add initial separator for this run
-logger.info(add_run_separator())
 
 def parse_starting_index(starting_filename: str) -> int:
     """
@@ -119,11 +129,6 @@ def validate_config():
         if bpy.app.version < MIN_BLENDER_VERSION:
             raise ConfigError(f"Blender {'.'.join(map(str, MIN_BLENDER_VERSION[:2]))} or newer is required, this is {bpy.app.version_string}")
         
-        # Check if all required paths exist
-        for path_name, path in config["paths"].items():
-            if not os.path.exists(path):
-                raise ConfigError(f"Required path does not exist: {path}")
-        
         # Validate dataset ratios
         ratios = [
             config["dataset"]["train_ratio"],
@@ -149,7 +154,7 @@ def validate_inputs(num_images: int, starting_filename: str = None):
         except ValueError as e:
             raise ValidationError(f"Invalid starting filename: {str(e)}")
 
-def main(num_images: int, visualise: bool, starting_filename: str = None, split: bool = False):
+def main(num_images: int, visualise: bool, starting_filename: str = None, split: bool = False, seed: int = None):
     """
     Main function to run the entire pipeline.
 
@@ -158,6 +163,7 @@ def main(num_images: int, visualise: bool, starting_filename: str = None, split:
         visualise (bool): Whether to visualise the bounding boxes.
         starting_filename (str): Optional starting filename (e.g., 'image_xxxxxx')
         split (bool): Whether to split the dataset into train, test and val splits.
+        seed (int): Seed for the randomiser. A random one is used if it isn't given.
     """
     try:
         # Validate inputs
@@ -166,8 +172,11 @@ def main(num_images: int, visualise: bool, starting_filename: str = None, split:
         # Validate configuration
         validate_config()
 
-        # Check if the directories exist
-        check_directories()
+        # Create the directories which don't exist yet
+        try:
+            check_directories()
+        except OSError as e:
+            raise ConfigError(f"Could not create the directories: {str(e)}")
 
         # Set the paths
         images_dir = os.path.join(config["paths"]["images"])
@@ -211,6 +220,11 @@ def main(num_images: int, visualise: bool, starting_filename: str = None, split:
         start_index = get_start_index(num_images, starting_filename)
         logger.info(f"Starting from index: {start_index}")
 
+        # Always log the seed, so that any run can be repeated
+        if seed is None:
+            seed = random.SystemRandom().randrange(2**32)
+        logger.info(f"Using seed: {seed}")
+
         # Generate the specified number of images
         failed = []
         with blender_context():
@@ -219,7 +233,8 @@ def main(num_images: int, visualise: bool, starting_filename: str = None, split:
                     generate_image(index=i,
                                 textures=all_textures,
                                 models=all_models,
-                                visualise=visualise)
+                                visualise=visualise,
+                                seed=seed)
                 except Exception as e:
                     # generate_image clears the scene, so the next image isn't affected
                     logger.error(f"Error generating image {i}: {e}")
@@ -280,12 +295,14 @@ if __name__ == "__main__":
                         help='Starting filename (e.g., image_XXXXXX)')
     parser.add_argument('--split', action=argparse.BooleanOptionalAction, default=False,
                         help='Split the dataset into train, test and val splits (default: False)')
+    parser.add_argument('--seed', type=int,
+                        help='Seed to repeat an earlier run with (default: random, see the log)')
 
     args = parser.parse_args(argv)
     logger.info(f"Parsed arguments: {args}")
     
     try:
-        main(args.num_images, args.visualise, args.starting_filename, args.split)
+        main(args.num_images, args.visualise, args.starting_filename, args.split, args.seed)
     except Exception:
         # main has already logged the error
         sys.exit(1)

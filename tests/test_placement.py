@@ -221,12 +221,6 @@ class PlacementTest(unittest.TestCase):
             results.append(result is not None)
             return result
 
-        setup_lighting = image_utils.setup_lighting
-
-        def seeded_lighting(seed):
-            setup_lighting(seed=seed)
-            random.seed(SEED + seed)     # setup_lighting reseeds from the system
-
         render = mock.Mock()     # Nothing is rendered
         models = [(i, name, str(path)) for i, (name, path) in enumerate(self.models.items())]
         images = 8
@@ -235,11 +229,10 @@ class PlacementTest(unittest.TestCase):
         with mock.patch.dict(config["object"], max_scale=30.0), \
                 mock.patch.dict(config["paths"], images=str(root), labels=str(root)), \
                 mock.patch.object(image_utils, "render_image", render), \
-                mock.patch.object(image_utils, "apply_transformations", place), \
-                mock.patch.object(image_utils, "setup_lighting", seeded_lighting):
+                mock.patch.object(image_utils, "apply_transformations", place):
             for index in range(images):
                 results.clear()
-                image_utils.generate_image(index, [str(texture)], models, False)
+                image_utils.generate_image(index, [str(texture)], models, False, seed=SEED)
                 lines = (root / f"image_{index:06d}.txt").read_text().splitlines()
                 self.assertEqual(len(lines), sum(results), f"image {index}")
                 # An attempt after a failed one is what used to crash

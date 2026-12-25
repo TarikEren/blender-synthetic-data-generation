@@ -43,7 +43,8 @@ def render_image(output_path: str) -> None:
 def generate_image(index: int,
                    textures: list[str],
                    models: list[tuple[int, str, str]],
-                   visualise: bool) -> None: 
+                   visualise: bool,
+                   seed: int = None) -> None:
     """
     Generate a single image with bounding boxes.
 
@@ -52,6 +53,7 @@ def generate_image(index: int,
         textures (list[str]): The list of texture paths to use.
         models (list[str]): The list of model paths to use.
         visualise (bool): Whether to visualise the labels on the image.
+        seed (int): Seed for the randomiser. Without it, the current random state is used.
     """
     # Convert relative paths to absolute paths
     images_dir_abs = os.path.abspath(config["paths"]["images"])
@@ -66,6 +68,10 @@ def generate_image(index: int,
     render_path = os.path.join(images_dir_abs, image_filename)
     label_path = os.path.join(labels_dir_abs, label_filename)
     
+    # Combine the seed with the index, so that an image doesn't depend on the ones before it
+    if seed is not None:
+        random.seed(f"{seed}-{index}")
+
     try:
         # Clear the scene
         clear_scene()
@@ -76,8 +82,8 @@ def generate_image(index: int,
         # Create camera
         camera = create_camera()
         
-        # Setup randomized lighting using the image index as seed
-        setup_lighting(seed=index+100)
+        # Setup randomized lighting
+        setup_lighting(scene)
         
         # Randomly select a texture if available
         texture_path = None
