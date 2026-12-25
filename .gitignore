@@ -6,3 +6,7 @@
 /visualisations/*.png
 *.log
 /utils/__pycache__
+/tests/__pycache__
+/dataset/
+/dataset.tmp/
+/dataset.old/

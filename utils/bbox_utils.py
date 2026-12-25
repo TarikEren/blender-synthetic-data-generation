@@ -9,7 +9,7 @@ import cv2
 
 # Local Imports
 from .logger_utils import logger
-from .camera_utils import bpy_coords_to_pixel_coords
+from .camera_utils import project_vertices
 from .asset_utils import get_classes
 
 # Configuration
@@ -28,11 +28,6 @@ def calculate_bounding_boxes(scene, camera, objects):
     """
     bounding_boxes = []
     
-    # Get render dimensions
-    render = scene.render
-    res_x = render.resolution_x
-    res_y = render.resolution_y
-    
     for obj in objects:
         # Skip all background planes
         if obj.type == 'MESH' and obj.name.startswith("Background_Plane"):
@@ -47,10 +42,7 @@ def calculate_bounding_boxes(scene, camera, objects):
             vertices.append(world_co)
         
         # Project vertices to 2D using the camera
-        bbox_2d = []
-        for vertex in vertices:
-            co_2d = bpy_coords_to_pixel_coords(scene, camera, vertex)
-            bbox_2d.append(co_2d)
+        bbox_2d = project_vertices(scene, camera, vertices)
         
         # Calculate min/max values for x and y coordinates
         min_x = min(point[0] for point in bbox_2d)
@@ -59,10 +51,10 @@ def calculate_bounding_boxes(scene, camera, objects):
         max_y = max(point[1] for point in bbox_2d)
         
         # Ensure coordinates are within image bounds
-        min_x = max(0, min(min_x, res_x))
-        max_x = max(0, min(max_x, res_x))
-        min_y = max(0, min(min_y, res_y))
-        max_y = max(0, min(max_y, res_y))
+        min_x = max(0, min(min_x, 1))
+        max_x = max(0, min(max_x, 1))
+        min_y = max(0, min(min_y, 1))
+        max_y = max(0, min(max_y, 1))
         
         # Store bounding box and class index
         class_idx = obj.get('class_idx', 0)
@@ -70,10 +62,10 @@ def calculate_bounding_boxes(scene, camera, objects):
         # Calculate YOLO format (x_center, y_center, width, height) normalized to [0,1]
         # YOLO format expects y to start from top, but Blender's coords start from bottom
         # So we need to invert the y coordinates: y_normalized = 1 - y_normalized
-        x_center = (min_x + max_x) / 2 / res_x
-        y_center = 1 - (min_y + max_y) / 2 / res_y  # Inverted y-axis
-        width = (max_x - min_x) / res_x
-        height = (max_y - min_y) / res_y
+        x_center = (min_x + max_x) / 2
+        y_center = 1 - (min_y + max_y) / 2  # Inverted y-axis
+        width = max_x - min_x
+        height = max_y - min_y
         
         # Add a small padding to ensure the bounding box fully contains the object
         padding = 0.01  # 1% padding
@@ -85,11 +77,7 @@ def calculate_bounding_boxes(scene, camera, objects):
             'x_center': x_center,
             'y_center': y_center,
             'width': width,
-            'height': height,
-            'min_x': min_x,
-            'min_y': min_y,
-            'max_x': max_x,
-            'max_y': max_y
+            'height': height
         })
     
     return bounding_boxes
@@ -145,6 +133,8 @@ def visualize_bounding_boxes(image_path: str,
         [255, 0, 255]   # Magenta for class 4
     ]
     
+    classes = get_classes()
+
     # Draw bounding boxes on the image
     for line in lines:
         parts = line.strip().split()
@@ -175,7 +165,7 @@ def visualize_bounding_boxes(image_path: str,
                 cv2.rectangle(img, (x1, y1), (x2, y2), color, 2)
                 
                 # Draw class label
-                class_name = get_classes()[class_idx]
+                class_name = classes[class_idx]
                 cv2.putText(img, class_name, (x1, y1 - 10), 
                            cv2.FONT_HERSHEY_SIMPLEX, 0.9, color, 2)
                 
