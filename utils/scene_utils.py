@@ -4,9 +4,6 @@ Scene Utilities for Blender Bounding Box Generator
 This module contains utility functions for scene setup and management in Blender.
 """
 
-# Standard Library Imports
-import os
-
 # Third Party Imports
 import bpy
 
@@ -32,6 +29,35 @@ def clear_scene():
     # Clear all lights
     for light in bpy.data.lights:
         bpy.data.lights.remove(light)
+    
+    # Clear everything left without a user, such as the textures and cameras
+    bpy.data.orphans_purge(do_recursive=True)
+
+def setup_device(scene, preferences):
+    """Render on the first type of GPU in the config which is available, or else on the CPU.
+    
+    Args:
+        scene: The Blender scene
+        preferences: The preferences of the Cycles add-on
+    """
+    for compute_type in config["scene"]["compute_types"]:
+        try:
+            preferences.compute_device_type = compute_type
+        except TypeError:
+            continue  # Not supported by this build of Blender
+        
+        preferences.refresh_devices()
+        if any(device.type == compute_type for device in preferences.devices):
+            for device in preferences.devices:
+                if device.type == compute_type:
+                    device.use = True
+                    logger.debug(f"Enabled {compute_type} device: {device.name}")
+            scene.cycles.device = 'GPU'
+            return
+    
+    logger.warning("No supported GPU found, rendering on the CPU")
+    preferences.compute_device_type = 'NONE'
+    scene.cycles.device = 'CPU'
 
 def setup_scene():
     """Configure scene settings for rendering."""
@@ -41,24 +67,8 @@ def setup_scene():
     # Configure render settings
     scene.render.engine = 'CYCLES'  # Use Cycles renderer
     
-    # Enable GPU rendering
-    prefs = bpy.context.preferences
-    cuda_prefs = prefs.addons['cycles'].preferences
-    
-    # Log available devices
-    logger.debug("Available Devices:")
-    for device in cuda_prefs.devices:
-        logger.debug(f"Device: {device.name}, Type: {device.type}, Use: {device.use}")
-    
-    # Force CUDA compute type and refresh devices
-    cuda_prefs.compute_device_type = 'CUDA'
-    cuda_prefs.refresh_devices()
-    
-    # Enable all available CUDA devices
-    for device in cuda_prefs.devices:
-        if device.type == 'CUDA':
-            device.use = True
-            logger.debug(f"Enabled CUDA device: {device.name}")
+    # Select the rendering device
+    setup_device(scene, bpy.context.preferences.addons['cycles'].preferences)
     
     # Set render settings for faster preview
     scene.render.resolution_x = config["scene"]["resolution"]["x"]
@@ -67,7 +77,6 @@ def setup_scene():
     scene.render.filepath = '//rendered_image.png'
     
     # Optimize render settings for GPU
-    scene.cycles.device = 'GPU'
     scene.cycles.tile_size = config["scene"]["cycles"]["tile_size"]            # Larger tile size for GPU
     scene.cycles.samples = config["scene"]["cycles"]["sample_count"]           # Reduced samples for faster preview
     scene.cycles.use_denoising = config["scene"]["cycles"]["use_denoising"]    # Enable denoising for cleaner results
@@ -76,10 +85,6 @@ def setup_scene():
     scene.cycles.use_adaptive_sampling = config["scene"]["cycles"]["use_adaptive_sampling"]
     scene.cycles.adaptive_threshold = config["scene"]["cycles"]["adaptive_threshold"]
     scene.cycles.adaptive_min_samples = config["scene"]["cycles"]["adaptive_min_samples"]
-    scene.cycles.use_denoising_prefilter = config["scene"]["cycles"]["use_denoising_prefilter"]
-    
-    # Force GPU compute
-    scene.cycles.feature_set = 'EXPERIMENTAL'
     
     # Configure view settings
     scene.view_settings.view_transform = 'Standard'  # Use standard view transform
@@ -87,29 +92,12 @@ def setup_scene():
     scene.view_settings.exposure = 0.0  # No exposure adjustment
     scene.view_settings.gamma = 1.0  # No gamma adjustment
     
-    # Add a compositor node setup
-    scene.use_nodes = True
-    tree = scene.node_tree
-    nodes = tree.nodes
-    
-    # Clear existing nodes
-    nodes.clear()
-    
-    # Create nodes
-    render_layers = nodes.new('CompositorNodeRLayers')
-    composite = nodes.new('CompositorNodeComposite')
-    
-    # Link nodes
-    links = tree.links
-    links.new(render_layers.outputs[0], composite.inputs[0])
-    
     # Log render settings for verification
     logger.debug("==== Render Settings ====")
     logger.debug(f"Device: {scene.cycles.device}")
     logger.debug(f"Tile Size: {scene.cycles.tile_size}")
     logger.debug(f"Samples: {scene.cycles.samples}")
     logger.debug(f"Denoising: {scene.cycles.use_denoising}")
-    logger.debug(f"Feature Set: {scene.cycles.feature_set}")
     
     # Adjust world settings (simple white background)
     world = bpy.data.worlds['World']
@@ -120,6 +108,41 @@ def setup_scene():
     
     return scene
 
+def load_ground_material(texture_path=None):
+    """Load the first material of a .blend file, or create a plain one if that isn't possible.
+    
+    Args:
+        texture_path: Path to the texture file (.blend)
+        
+    Returns:
+        The material
+    """
+    if texture_path:
+        try:
+            with bpy.data.libraries.load(texture_path) as (data_from, data_to):
+                data_to.materials = data_from.materials[:1]
+            
+            if data_to.materials and data_to.materials[0] is not None:
+                logger.info(f"Successfully loaded material from: {texture_path}")
+                return data_to.materials[0]
+            
+            raise ValueError("No valid materials found in the .blend file")
+        except Exception as e:
+            logger.error(f"Error loading material from .blend file: {str(e)}")
+    
+    # Fallback to a plain material
+    material = bpy.data.materials.new(name="Ground_Material")
+    material.use_nodes = True
+    nodes = material.node_tree.nodes
+    nodes.clear()
+    
+    material_output = nodes.new('ShaderNodeOutputMaterial')
+    principled_bsdf = nodes.new('ShaderNodeBsdfPrincipled')
+    principled_bsdf.inputs[0].default_value = config["object"]["default_colour"]
+    material.node_tree.links.new(principled_bsdf.outputs['BSDF'], material_output.inputs['Surface'])
+    
+    return material
+
 def create_textured_plane(texture_path=None):
     """Create a 3x3 grid of planes with optional texture.
     
@@ -129,6 +152,9 @@ def create_textured_plane(texture_path=None):
     planes = []
     plane_size = config["scene"]["grid"]["size"] # Size of each individual plane
     spacing = plane_size  # Planes will touch perfectly
+    
+    # Load the material once and share it between the planes
+    material = load_ground_material(texture_path)
     
     # Create a plane grid
     for i in range(3):
@@ -144,62 +170,7 @@ def create_textured_plane(texture_path=None):
             # Set plane name for easy identification
             plane.name = f"Background_Plane_{i}_{j}"
             
-            # Create material
-            mat = bpy.data.materials.new(name=f"Ground_Material_{i}_{j}")
-            mat.use_nodes = True
-            nodes = mat.node_tree.nodes
-            links = mat.node_tree.links
-            
-            # Clear existing nodes
-            nodes.clear()
-            
-            # Create nodes for texture setup
-            material_output = nodes.new('ShaderNodeOutputMaterial')
-            principled_bsdf = nodes.new('ShaderNodeBsdfPrincipled')
-            
-            # Link Principled BSDF to Material Output
-            links.new(principled_bsdf.outputs['BSDF'], material_output.inputs['Surface'])
-            
-            if texture_path and os.path.exists(texture_path):
-                try:
-                    # Append the material from the .blend file
-                    with bpy.data.libraries.load(texture_path) as (data_from, data_to):
-                        # Find material names in the .blend file
-                        material_names = [name for name in data_from.materials]
-                        if material_names:
-                            # Load the first material found
-                            data_to.materials = [material_names[0]]
-                    
-                    if data_to.materials and data_to.materials[0] is not None:
-                        # Use the loaded material instead of creating a new one
-                        imported_mat = data_to.materials[0]
-                        
-                        # Assign the imported material to the plane
-                        if plane.data.materials:
-                            plane.data.materials[0] = imported_mat
-                        else:
-                            plane.data.materials.append(imported_mat)
-                        
-                        logger.info(f"Successfully applied material from: {texture_path}")
-                        planes.append(plane)
-                        continue
-                    
-                    raise Exception("No valid materials found in the .blend file")
-                    
-                except Exception as e:
-                    logger.error(f"Error applying material from .blend file: {str(e)}")
-                    # Fallback to default material if texture fails
-                    principled_bsdf.inputs[0].default_value = config["object"]["default_colour"]
-            else:
-                # Fallback to default again
-                principled_bsdf.inputs[0].default_value = config["object"]["default_colour"]
-            
-            # Assign material to plane (only if we didn't successfully import a material)
-            if plane.data.materials:
-                plane.data.materials[0] = mat
-            else:
-                plane.data.materials.append(mat)
-            
+            plane.data.materials.append(material)
             planes.append(plane)
     
-    return planes 
+    return planes

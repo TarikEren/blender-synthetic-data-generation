@@ -12,6 +12,7 @@ import bpy
 
 # Local Imports
 from .logger_utils import logger
+from .exceptions import RenderingError
 from .camera_utils import create_camera
 from .lighting_utils import setup_lighting
 from .object_utils import apply_transformations
@@ -20,6 +21,24 @@ from .bbox_utils import calculate_bounding_boxes, save_yolo_format, visualize_bo
 
 # Configuration
 from config import config
+
+def render_image(output_path: str) -> None:
+    """
+    Render the current scene to a file.
+
+    Args:
+        output_path (str): The path of the image to write.
+
+    Raises:
+        RenderingError: If the image couldn't be rendered or written.
+    """
+    bpy.context.scene.render.filepath = output_path
+    try:
+        bpy.ops.render.render(write_still=True)
+    except RuntimeError as e:
+        raise RenderingError(f"Render failed: {str(e).strip()}")
+    if not os.path.exists(output_path):
+        raise RenderingError(f"Render finished without writing {output_path}")
 
 def generate_image(index: int,
                    textures: list[str],
@@ -53,7 +72,6 @@ def generate_image(index: int,
         
         # Setup scene
         scene = setup_scene()
-        scene.render.filepath = render_path
         
         # Create camera
         camera = create_camera()
@@ -66,54 +84,54 @@ def generate_image(index: int,
         if textures:
             texture_path = random.choice(textures)
             logger.info(f"Using texture: {texture_path}")
+
+        # Create the ground, which is plain if there is no texture
+        create_textured_plane(texture_path)
+
+        # Randomly determine number of objects to generate (1-15)
+        num_objects = random.randint(1, 15)
+        logger.info(f"Generating {num_objects} objects for this image")
+
+        imported_objects = []
         
-            # Create textured plane
-            create_textured_plane(texture_path)
-
-            # Randomly determine number of objects to generate (1-15)
-            num_objects = random.randint(1, 15)
-            logger.info(f"Generating {num_objects} objects for this image")
-
-            imported_objects = []
+        # Generate the specified number of objects
+        for obj_idx in range(num_objects):
+            if models:
+                model = random.choice(models)
+                model_class_idx = model[0]
+                model_class_name = model[1]
+                model_path = model[2]
+                logger.info(f"Object {obj_idx + 1}/{num_objects} using model:\n\tpath: {model_path}\n\tclass name: {model_class_name}\n\tclass index: {model_class_idx}")
+            else:
+                logger.error("No models provided")
+                raise ValueError("No models provided")
             
-            # Generate the specified number of objects
-            for obj_idx in range(num_objects):
-                if models:
-                    model = random.choice(models)
-                    model_class_idx = model[0]
-                    model_class_name = model[1]
-                    model_path = model[2]
-                    logger.info(f"Object {obj_idx + 1}/{num_objects} using model:\n\tpath: {model_path}\n\tclass name: {model_class_name}\n\tclass index: {model_class_idx}")
-                else:
-                    logger.error("No models provided")
-                    raise ValueError("No models provided")
-                
-                # Import models
-                # Deselect all objects to merge the newly imported objects
-                bpy.ops.object.select_all(action='DESELECT')
-                bpy.ops.wm.obj_import(
-                    filepath=model_path,
-                    use_split_objects=False,
-                    use_split_groups=False,
-                )
-                object_to_merge = [o for o in bpy.context.selected_objects if o.type == 'MESH']
-            
-                # Check if they need merging, merge if necessary
-                if len(object_to_merge) > 1:
-                    bpy.context.view_layer.objects.active = object_to_merge[0]
-                    bpy.ops.object.join()
-                else:
-                    object_to_merge = bpy.context.selected_objects
+            # Import models
+            # Deselect all objects to merge the newly imported objects
+            bpy.ops.object.select_all(action='DESELECT')
+            bpy.ops.wm.obj_import(
+                filepath=model_path,
+                use_split_objects=False,
+                use_split_groups=False,
+            )
+            object_to_merge = [o for o in bpy.context.selected_objects if o.type == 'MESH']
+        
+            # Check if they need merging, merge if necessary
+            if len(object_to_merge) > 1:
+                bpy.context.view_layer.objects.active = object_to_merge[0]
+                bpy.ops.object.join()
+            else:
+                object_to_merge = bpy.context.selected_objects
 
-                obj = object_to_merge[0]
+            obj = object_to_merge[0]
 
-                # Set the class index
-                obj["class_idx"] = model_class_idx
-                obj["class_name"] = model_class_name
+            # Set the class index
+            obj["class_idx"] = model_class_idx
+            obj["class_name"] = model_class_name
 
-                # Apply transformations
-                if apply_transformations(obj, imported_objects) is not None:
-                    imported_objects.append(obj)
+            # Apply transformations
+            if apply_transformations(obj, imported_objects) is not None:
+                imported_objects.append(obj)
 
         # Get fresh list of objects for bounding box calculation
         current_objects = [obj for obj in bpy.data.objects if obj.type == 'MESH']
@@ -123,12 +141,18 @@ def generate_image(index: int,
         # Calculate bounding boxes
         bounding_boxes = calculate_bounding_boxes(scene, camera, current_objects)
 
-        # Save bounding boxes
-        save_yolo_format(bounding_boxes, label_path)
-        
         # Render the scene
-        bpy.ops.render.render(write_still=True)
+        render_image(render_path)
         logger.info(f"Image {index+1} rendered to: {render_path}")
+
+        # Save the bounding boxes last, so that a failed render doesn't leave a label without an image
+        try:
+            save_yolo_format(bounding_boxes, label_path)
+        except Exception:
+            for path in (render_path, label_path):
+                if os.path.exists(path):
+                    os.remove(path)
+            raise
 
         if visualise:
             visualization_path = os.path.join(config["paths"]["vis"], f"vis_{index:06d}.png")
@@ -136,10 +160,7 @@ def generate_image(index: int,
             logger.info(f"Visualization saved to: {visualization_path}")
         else:
             logger.info("Skipped visualisation")
-        
 
-    except FileNotFoundError as e:
-        logger.error(f"Error in image generation: {e}")
     finally:
         # Always try to clean up
         try:

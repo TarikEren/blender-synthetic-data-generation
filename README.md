@@ -65,8 +65,8 @@ The project has been organized into separate files for better maintainability:
 
 ## Requirements
 
-- Blender 2.93 or newer
-- Python 3.7+
+- Blender 3.3 or newer (tested with 4.5, 5.0 and 5.3). It includes the necessary Python version.
+- A GPU is optional. The order in which GPU types are tried is `compute_types` in `config.py`.
 - OpenCV (`cv2`) for visualization
 
 ## Installation
@@ -95,9 +95,9 @@ blender --background --python main.py -- --num-images 20
 
 ### Command-line Arguments
 
-- `--num-images`        : Number of images to generate (default: 10)
+- `--num-images`        : Number of images to generate (default: 1)
 - `--visualise`         : Visualise the bounding boxes (default: False)
-- `--starting-filename` : Starting filename of the images and labels. In the format of `image_xxxx`. The program increments the index count by one after each image. Useful if you want to append new images to your already existing dataset. (default: None)
+- `--starting-filename` : Starting filename of the images and labels. In the format of `image_xxxx`. The program increments the index count by one after each image. By default, the program continues after the last existing image. It never overwrites images: if one of the files already exists, it stops before generating anything. (default: None)
 - `--split`             : Whether a train, test, validation split should be created from the images (default: False)
    - The ratio of the splits can be found at `config.py`. Default values are `0.8, 0.1, 0.1` for `train, test and val` respectively
    - The result is written to `./dataset`, with a `data.yaml` for YOLO. The previous `./dataset` is replaced, unless it contains files that the generator didn't create.
@@ -110,6 +110,8 @@ The script generates the following output:
 - **./images/image_XXX.png**: Rendered scenes
 - **./labels/image_XXX.txt**: YOLO format bounding box coordinates
 - **./visualisations/vis_XXX.png**: Visualization images with bounding boxes
+
+The exit code is 1 if any image failed. The images that succeeded are kept, and `--split` still uses them.
 
 ### YOLO Format
 

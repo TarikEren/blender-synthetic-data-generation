@@ -9,6 +9,7 @@ calculates their 2D bounding boxes, and exports them in YOLO format.
 import re
 import os
 import sys
+import math
 import argparse
 from pathlib import Path
 from contextlib import contextmanager
@@ -33,12 +34,13 @@ from utils.exceptions import (
     BlenderGeneratorError,
     ConfigError,
     AssetError,
-    SceneError,
     RenderingError,
     DatasetError,
-    ValidationError,
-    ResourceError
+    ValidationError
 )
+
+# The first version with the OBJ importer that the program uses
+MIN_BLENDER_VERSION = (3, 3, 0)
 
 # Initialize logger
 logger = create_logger()
@@ -61,6 +63,43 @@ def parse_starting_index(starting_filename: str) -> int:
         return int(match.group(1))
     raise ValueError(f"Invalid filename format: {starting_filename}. Expected format: image_XXXXXX")
 
+def find_used_indices() -> set[int]:
+    """
+    Find the image indices which already have an image or a label.
+    
+    Returns:
+        set[int]: The used indices
+    """
+    used = set()
+    for path_name, extension in (("images", "png"), ("labels", "txt")):
+        for path in Path(config["paths"][path_name]).glob(f"image_*.{extension}"):
+            match = re.fullmatch(r'image_(\d+)', path.stem)
+            if match:
+                used.add(int(match.group(1)))
+    return used
+
+def get_start_index(num_images: int, starting_filename: str = None) -> int:
+    """
+    Get the index of the first image, so that no existing file is overwritten.
+    
+    Args:
+        num_images (int): The number of images to generate
+        starting_filename (str): Optional starting filename (e.g., 'image_000000')
+        
+    Returns:
+        int: The given index, or the one after the highest used index
+    """
+    used = find_used_indices()
+    if not starting_filename:
+        return max(used, default=-1) + 1
+    
+    start_index = parse_starting_index(starting_filename)
+    clashes = sorted(used.intersection(range(start_index, start_index + num_images)))
+    if clashes:
+        raise ValidationError(f"{len(clashes)} of the images to generate already exist, the first is image_{clashes[0]:06d}. "
+                              "Remove their images and labels, or leave out --starting-filename to continue after the last image.")
+    return start_index
+
 @contextmanager
 def blender_context():
     """Context manager for Blender operations with cleanup."""
@@ -77,6 +116,9 @@ def blender_context():
 def validate_config():
     """Validate the configuration settings."""
     try:
+        if bpy.app.version < MIN_BLENDER_VERSION:
+            raise ConfigError(f"Blender {'.'.join(map(str, MIN_BLENDER_VERSION[:2]))} or newer is required, this is {bpy.app.version_string}")
+        
         # Check if all required paths exist
         for path_name, path in config["paths"].items():
             if not os.path.exists(path):
@@ -90,7 +132,7 @@ def validate_config():
         ]
         if not all(0 <= ratio <= 1 for ratio in ratios):
             raise ConfigError("Dataset ratios must be between 0 and 1")
-        if sum(ratios) != 1:
+        if not math.isclose(sum(ratios), 1):
             raise ConfigError("Dataset ratios must sum to 1")
             
     except Exception as e:
@@ -106,31 +148,6 @@ def validate_inputs(num_images: int, starting_filename: str = None):
             parse_starting_index(starting_filename)
         except ValueError as e:
             raise ValidationError(f"Invalid starting filename: {str(e)}")
-
-def recover_from_error(error: Exception, current_index: int = None):
-    """Attempt to recover from an error and continue processing."""
-    if isinstance(error, SceneError):
-        logger.warning("Attempting to recover from scene error...")
-        # Clear the current scene
-        bpy.ops.object.select_all(action='SELECT')
-        bpy.ops.object.delete()
-        return True
-    
-    elif isinstance(error, RenderingError):
-        logger.warning("Attempting to recover from rendering error...")
-        # Reset render settings to defaults
-        bpy.context.scene.render.engine = 'CYCLES'
-        return True
-    
-    elif isinstance(error, ResourceError):
-        logger.warning("Attempting to recover from resource error...")
-        # Clear unused data blocks
-        for block in bpy.data.images:
-            if block.users == 0:
-                bpy.data.images.remove(block)
-        return True
-    
-    return False
 
 def main(num_images: int, visualise: bool, starting_filename: str = None, split: bool = False):
     """
@@ -164,6 +181,9 @@ def main(num_images: int, visualise: bool, starting_filename: str = None, split:
         except Exception as e:
             raise AssetError(f"Failed to load models: {str(e)}")
 
+        if not all_models:
+            raise AssetError(f"No models found in {config['paths']['models']}")
+
         classes = get_classes()
         logger.info(f"{'='*40} Classes {'='*40}")
         for class_idx, class_name in enumerate(classes):
@@ -184,14 +204,15 @@ def main(num_images: int, visualise: bool, starting_filename: str = None, split:
         logger.info(f"{'='*40} Textures {'='*40}")
         for texture in all_textures:
             logger.info(f"Path: {texture}")
+        if not all_textures:
+            logger.warning(f"No textures found in {config['paths']['textures']}, using a plain ground")
 
         # Determine starting index
-        start_index = 0
-        if starting_filename:
-            start_index = parse_starting_index(starting_filename)
-            logger.info(f"Starting from index: {start_index}")
+        start_index = get_start_index(num_images, starting_filename)
+        logger.info(f"Starting from index: {start_index}")
 
         # Generate the specified number of images
+        failed = []
         with blender_context():
             for i in range(start_index, start_index + num_images):
                 try:
@@ -200,17 +221,14 @@ def main(num_images: int, visualise: bool, starting_filename: str = None, split:
                                 models=all_models,
                                 visualise=visualise)
                 except Exception as e:
+                    # generate_image clears the scene, so the next image isn't affected
                     logger.error(f"Error generating image {i}: {e}")
-                    
-                    # Attempt to recover from the error
-                    if recover_from_error(e, i):
-                        logger.info(f"Successfully recovered from error, continuing with next image")
-                        continue
-                    else:
-                        logger.error(f"Failed to recover from error, skipping image {i}")
-                        continue
+                    failed.append(i)
         
-        logger.info(f"Generation completed. Generated {num_images} images in {images_dir}")
+        if len(failed) == num_images:
+            raise RenderingError(f"All {num_images} images failed, see the errors above")
+        
+        logger.info(f"Generation completed. Generated {num_images - len(failed)} of {num_images} images in {images_dir}")
         logger.info(f"Labels saved to {labels_dir}")
 
         if split:
@@ -229,6 +247,9 @@ def main(num_images: int, visualise: bool, starting_filename: str = None, split:
                 logger.info(f"Dataset split completed. Train: {len(splits['train'])}, Test: {len(splits['test'])}, Val: {len(splits['val'])}")
             except Exception as e:
                 raise DatasetError(f"Failed to split dataset: {str(e)}")
+        
+        if failed:
+            raise RenderingError(f"{len(failed)} of {num_images} images failed: {', '.join(map(str, failed))}")
         
     except BlenderGeneratorError as e:
         logger.error(f"Blender Generator Error: {str(e)}")
@@ -260,30 +281,11 @@ if __name__ == "__main__":
     parser.add_argument('--split', action=argparse.BooleanOptionalAction, default=False,
                         help='Split the dataset into train, test and val splits (default: False)')
 
+    args = parser.parse_args(argv)
+    logger.info(f"Parsed arguments: {args}")
+    
     try:
-        # Parse arguments if provided, otherwise use defaults
-        args = parser.parse_args(argv)
-        logger.info(f"Parsed arguments: {args}")
-        
-        # Run main with better error handling
-        try:
-            main(args.num_images, args.visualise, args.starting_filename, args.split)
-        except BlenderGeneratorError as e:
-            logger.error(f"Blender Generator Error: {str(e)}")
-            sys.exit(1)
-        except Exception as e:
-            logger.error(f"Unexpected error: {str(e)}")
-            sys.exit(1)
-            
-    except Exception as e:
-        logger.error(f"Error parsing arguments: {e}")
-
-        # If argument parsing fails, try with defaults
-        try:
-            main(num_images=1,
-                 visualise=False,
-                 starting_filename=None,
-                 split=False)
-        except Exception as e:
-            logger.error(f"Error running main with defaults: {str(e)}")
-            sys.exit(1) 
+        main(args.num_images, args.visualise, args.starting_filename, args.split)
+    except Exception:
+        # main has already logged the error
+        sys.exit(1)

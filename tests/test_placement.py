@@ -227,21 +227,14 @@ class PlacementTest(unittest.TestCase):
             setup_lighting(seed=seed)
             random.seed(SEED + seed)     # setup_lighting reseeds from the system
 
-        # Same bpy, except that nothing is rendered
-        render = mock.Mock()
-        no_render = types.SimpleNamespace(
-            context=bpy.context,
-            data=bpy.data,
-            ops=types.SimpleNamespace(object=bpy.ops.object, wm=bpy.ops.wm,
-                                      render=types.SimpleNamespace(render=render)))
-
+        render = mock.Mock()     # Nothing is rendered
         models = [(i, name, str(path)) for i, (name, path) in enumerate(self.models.items())]
         images = 8
         recovered = 0
         # Objects this large often don't fit, which forces failed placements
         with mock.patch.dict(config["object"], max_scale=30.0), \
                 mock.patch.dict(config["paths"], images=str(root), labels=str(root)), \
-                mock.patch.object(image_utils, "bpy", no_render), \
+                mock.patch.object(image_utils, "render_image", render), \
                 mock.patch.object(image_utils, "apply_transformations", place), \
                 mock.patch.object(image_utils, "setup_lighting", seeded_lighting):
             for index in range(images):

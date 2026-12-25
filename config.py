@@ -72,6 +72,7 @@ scene_config = {
     },
     "default_background": (1, 1, 1, 1),     # The default background colour
     "default_background_strength": 1,       # The default background strength
+    "compute_types": ["CUDA", "OPTIX", "HIP", "METAL", "ONEAPI"],  # GPU types to try, in order. The CPU is used if none is available
     "engine": "CYCLES",                     # The rendering engine to use
     "grid": {
         "size": 40,                         # The size of each grid cell
@@ -101,7 +102,6 @@ scene_config = {
         "adaptive_threshold": 0.02,         # The adaptive threshold
         "adaptive_min_samples": 64,         # Minimum samples before adaptive sampling kicks in
         "use_denoising": True,              # Whether to use denoising
-        "use_denoising_prefilter": True,    # Whether to use denoising prefilter
         "max_bounces": 4,                   # The maximum number of bounces
         "diffuse_bounces": 2,               # The number of diffuse bounces
         "glossy_bounces": 2,                # The number of glossy bounces
